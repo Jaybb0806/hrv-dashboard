@@ -6,32 +6,154 @@ Shows the heart rate variability (HRV, as RMSSD) of 24 participants before, duri
 Polar Verity Sense ×24 ──BLE──▶ ESP32-C6 ×8 ──WiFi (HTTP POST)──▶ MacBook: server.py ──▶ browser / projector
 ```
 
-- Python 3.10 or newer, standard library only: no `pip install`, no internet needed on the day.
+- The server needs Python 3.10 or newer and only the standard library: no `pip install`, no internet needed on the day. (Mac gateway mode also needs `bleak`.)
 - Every beat is stored in SQLite (`data/hrv.db`). If the server stops mid-session, restarting it brings the session back in full.
 - Screens and exports show measured values only.
 
 ## Getting started
 
+Choose how to run it:
+
+| Mode | Hardware | Use it for |
+| --- | --- | --- |
+| [A. Full setup](#a-full-setup-esp32-gateways) | Polar Verity Sense, ESP32-C6 boards, 2.4 GHz router, Mac | A real session with many participants |
+| [B. Mac as the gateway](#b-mac-as-the-gateway-no-esp32) | Polar Verity Sense, one Mac with Bluetooth | Trying it out with a few sensors, no boards or router |
+
+### Before you start
+
 ```bash
-python3 server.py
+git clone https://github.com/Jaybb0806/hrv-dashboard.git
 ```
+
+```bash
+cd hrv-dashboard
+```
+
+```bash
+python3 --version
+```
+
+Python must be 3.10 or newer. The `python3` that ships with macOS may be 3.9, which cannot run the server: install a newer one from [python.org](https://www.python.org/downloads/).
+
+Run the commands below from the `hrv-dashboard` folder unless a step says otherwise.
+
+### A. Full setup (ESP32 gateways)
+
+1. **List the sensors.** Edit `config/participants.csv`: one row per Verity Sense, with the Device ID printed on it and the board that will read it. A board handles up to 7 sensors (3 in practice).
+
+   ```
+   sensor_id,participant,gateway
+   A1B2C3D4,P01,GW-01
+   B2C3D4E5,P02,GW-01
+   C3D4E5F6,P03,GW-02
+   ```
+
+2. **Set up the network.** Use a router with 2.4 GHz WiFi, and reserve a fixed IP for the Mac on it.
+
+3. **Start the server.** It prints the ingest address, which shows the Mac's IP. If macOS asks about incoming connections, press **Allow**.
+
+   ```bash
+   python3 server.py
+   ```
+
+4. **Set the boards' WiFi and server address.** Create `firmware/main/config_local.h` (git-ignored). Define the WiFi name and password together:
+
+   ```cpp
+   #pragma once
+   #define WIFI_SSID "your-2.4GHz-wifi"
+   #define WIFI_PASS "your-password"
+   #define SERVER_URL "http://<mac-ip>:8000"
+   ```
+
+5. **Flash every board** with its own `GATEWAY_ID`, following [firmware/README.md](firmware/README.md).
+
+6. **Open the pages.** Operator: `http://localhost:8000/?admin`. Projector: `http://localhost:8000/`. Other devices on the same network use `http://<mac-ip>:8000/`.
+
+7. **Check the link.** Put the sensors on, then wait until every board and sensor is online on **Devices**. The first PPI takes about 25 s. Start with one board and one sensor before flashing the rest.
+
+After changing `participants.csv`, restart the server and the boards. Re-flash only when the WiFi, the server address or the board name changes.
+
+### B. Mac as the gateway (no ESP32)
+
+The Mac reads the sensors over its own Bluetooth and sends the data to the server on the same machine.
+
+1. **Install the Bluetooth library** (once, needs internet):
+
+   ```bash
+   python3 -m venv .venv && .venv/bin/pip install bleak
+   ```
+
+2. **List the sensors** in `config/participants.csv` with `mac` as the gateway:
+
+   ```
+   sensor_id,participant,gateway
+   A1B2C3D4,P01,mac
+   B2C3D4E5,P02,mac
+   ```
+
+3. **Start the server** in one terminal:
+
+   ```bash
+   python3 server.py
+   ```
+
+4. **Start the gateway** in a second terminal, from the same folder. Allow Bluetooth for the terminal app if macOS asks:
+
+   ```bash
+   .venv/bin/python tools/mac_gateway.py
+   ```
+
+5. **Open** `http://localhost:8000/?admin`, put the sensors on and check **Devices**.
+
+To read sensors without adding `mac` to the CSV, name them on the command line. Sensors missing from the CSV appear under their Device ID:
+
+```bash
+.venv/bin/python tools/mac_gateway.py --ids A1B2C3D4,B2C3D4E5
+```
+
+Other options: `--url` (server address, default `http://localhost:8000`), `--gw` (gateway name, default `mac`), `--debug 20` (log raw Bluetooth frames, up to the first 20 PPI frames of each sensor).
+
+Read each sensor from one gateway only: close Polar apps, and do not assign it to a board at the same time. To use this mode alongside boards, give the Mac its own sensors.
+
+### Pages and options
 
 | URL | Purpose |
 | --- | --- |
 | `http://localhost:8000/` | Audience screen for the projector (`1`–`4` switch views, `f` full screen) |
 | `http://localhost:8000/?admin` | Operator page: phase buttons, sensor mode, results on screen, new session, Excel download |
-| `http://<mac-ip>:8000/api/ingest` | Where the ESP32 gateways send data (the server prints its IP on start) |
+| `http://<mac-ip>:8000/api/ingest` | Where the gateways send data (the server prints its IP on start) |
 
-Options: `--port` (default 8000), `--db` (default `data/hrv.db`), `--participants` (default `config/participants.csv`).
-Set the environment variable `HRV_ADMIN_TOKEN` to require a token for the operator buttons.
+Server options: `--port` (default 8000), `--db` (default `data/hrv.db`), `--participants` (default `config/participants.csv`).
 
-Tests:
+Set `HRV_ADMIN_TOKEN` to require a token for the operator buttons. It does not protect viewing, downloads or `/api/ingest`, so use a private network:
+
+```bash
+HRV_ADMIN_TOKEN=choose-your-own python3 server.py
+```
+
+Stop the server or the Mac gateway with `Ctrl+C`.
+
+### If something does not work
+
+| Problem | Check |
+| --- | --- |
+| `dataclass() got an unexpected keyword argument 'slots'` | Python is older than 3.10 |
+| `Port 8000 is busy` | A server is already running: stop it, or use `--port` |
+| `No module named 'bleak'` | Start the gateway with `.venv/bin/python`, after step B1 |
+| `no sensors for gateway 'mac'` | Add rows with `mac` to the CSV and restart the server, or pass `--ids` |
+| `idf.py: command not found` | Run the ESP-IDF `export.sh` in this terminal ([firmware/README.md](firmware/README.md)) |
+| Sensor online but no HRV | Sit still: it needs about 25 s to start, then at least 40 clean beat pairs. Check the mode is **HRV (PPI)** |
+| Board stays off **Devices** | 2.4 GHz WiFi, `SERVER_URL`, macOS firewall, and the board's LED (below) |
+
+Board LED: **red** = cannot reach the server, **yellow** = not every assigned sensor is connected, **green** = all connected.
+
+### Tests
 
 ```bash
 python3 -m unittest discover -s tests
 ```
 
-The Excel export test needs `openpyxl` (`pip install openpyxl`); everything else runs on the standard library.
+The Excel export test needs `openpyxl` (`.venv/bin/pip install openpyxl` in a virtual environment); everything else runs on the standard library.
 
 ## Views
 
@@ -112,7 +234,7 @@ Content-Type: application/json
 - Send every connected sensor even when it has no new beats (`"ppi": []`) so the Devices view knows it is online.
 - The server timestamps on arrival: the last beat in `ppi` ends at that moment, so the ESP32 needs no accurate clock.
 - If a POST fails, keep the beats and send them with the next one (never drop them).
-- The server replies `{"ok": true, "beats": N, "phase": "music", "mode": "ppi"}`; boards follow `mode`, and can use `phase` for an LED.
+- The server replies `{"ok": true, "beats": N, "phase": "music", "mode": "ppi"}`; boards follow `mode`.
 - Give the MacBook a fixed IP (DHCP reservation on the router) and put that IP in the firmware.
 
 Each board gets its sensor list from `GET /api/gateway/<gw>/sensors`: one Device ID per line, taken from the `gateway` column of `config/participants.csv`.

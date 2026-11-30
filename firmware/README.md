@@ -23,6 +23,14 @@ mkdir -p ~/esp && git clone -b v5.5.1 --recursive --depth 1 --shallow-submodules
 ~/esp/esp-idf/install.sh esp32c6
 ```
 
+If `cmake` and `ninja` are not installed, get them through ESP-IDF:
+
+```bash
+python3 ~/esp/esp-idf/tools/idf_tools.py install cmake ninja
+```
+
+Tested with ESP-IDF v5.5.1 and the macOS Python 3.9. If a newer `python3` causes errors, put `PATH="/usr/bin:$PATH"` in front of the install command, and run `export PATH="/usr/bin:$PATH"` before `export.sh`.
+
 In every new terminal:
 
 ```bash
